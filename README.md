@@ -286,6 +286,13 @@ Only tools in `READONLY_TOOLS` or `ALLOWED_WRITE_TOOLS` are registered with the 
 2. Update your Freshservice API key's RBAC role to permit that action
 3. Rebuild the Docker image and restart the container
 
+Shared-mode ticket status writes can be enabled with `FRESHSERVICE_ENABLE_STATUS_UPDATES=true`
+on an OAuth deployment with `MCP_WRITE_GROUPS` configured. This adds
+`update_ticket_status(ticket_id, status)` for the write group. It accepts Open,
+Work In Progress, Pending Approval, Pending Customer Response, Pending Vendor,
+and On Hold. The Freshservice request contains only the ticket status, and
+the shared Freshservice account needs permission to edit the ticket.
+
 ## Security Model
 
 Four layers, outermost first.

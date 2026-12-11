@@ -2257,6 +2257,49 @@ async def _find_location(client: httpx.AsyncClient, headers: Dict[str, str], tex
     close = sorted(name for name in names.values() if wanted in name.casefold())[:10]
     raise ValueError(f"No location named '{text}'." + (f" Close matches: {', '.join(close)}." if close else ""))
 
+async def update_ticket_status(
+    ticket_id: int = Field(gt=0, strict=True),
+    *,
+    status: Literal[
+        "Open", "Work In Progress", "Pending Approval", "Pending Customer Response",
+        "Pending Vendor", "On Hold",
+    ],
+) -> Dict[str, Any]:
+    """Set the status on one Freshservice ticket when the user requests it.
+
+    This tool accepts the active statuses used by the Helpdesk board. Setting
+    Pending Approval updates the ticket status field.
+    """
+    target = TICKET_STATUS_CODES[status]
+    url = f"https://{FRESHSERVICE_DOMAIN}/api/v2/tickets/{ticket_id}"
+    headers = get_auth_headers()
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(url, headers=headers)
+            response.raise_for_status()
+            previous = response.json()["ticket"]["status"]
+            if previous == target:
+                return {"ticket_id": ticket_id, "status": target, "status_name": status, "changed": False}
+
+            response = await client.put(url, headers=headers, json={"status": target})
+            response.raise_for_status()
+            saved = response.json()["ticket"]["status"]
+    except httpx.HTTPStatusError as exc:
+        return {"error": f"Freshservice returned HTTP {exc.response.status_code} for ticket {ticket_id}."}
+    except (httpx.RequestError, ValueError, KeyError, TypeError):
+        return {"error": f"Could not confirm the status of ticket {ticket_id}. Check it in Freshservice."}
+
+    if saved != target:
+        return {"error": f"Freshservice returned status {saved} for ticket {ticket_id}, expected {target}."}
+    return {
+        "ticket_id": ticket_id,
+        "previous_status": previous,
+        "status": saved,
+        "status_name": status,
+        "changed": True,
+    }
+
+
 @allowed_tool()
 async def update_ticket_status_category(
     ticket_id: int,
@@ -4327,6 +4370,13 @@ def main():
             len(_ACTIVE_TOOLS),
         )
         raise SystemExit(1)
+
+    if oauth._env_bool("FRESHSERVICE_ENABLE_STATUS_UPDATES"):
+        if not config.enabled or not config.write_groups:
+            logging.error("FRESHSERVICE_ENABLE_STATUS_UPDATES requires OAuth and MCP_WRITE_GROUPS")
+            raise SystemExit(1)
+        mcp.tool()(update_ticket_status)
+        _ACTIVE_TOOLS.add("update_ticket_status")
 
     _install_tool_gating()
     _log_startup_posture(config)
